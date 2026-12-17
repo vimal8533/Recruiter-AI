@@ -1,0 +1,222 @@
+import { env } from '../config/env.js'
+import { recordActivity } from '../services/activityLogService.js'
+import {
+  OAUTH_STATE_COOKIE,
+  SESSION_COOKIE,
+  createOAuthAuthorization,
+  disconnectLinkedInSession,
+  exchangeCodeForAccessToken,
+  fetchLinkedInUserInfo,
+  getLinkedInConnectionStatus,
+  saveConnectionAndCreateSession,
+  validateAndConsumeOAuthState,
+} from '../services/linkedinAuthService.js'
+import {
+  parseCookies,
+  serializeCookie,
+  signValue,
+  verifySignedValue,
+} from '../utils/cookies.js'
+
+const OAUTH_STATE_MAX_AGE = 600
+const SESSION_MAX_AGE = 7 * 24 * 60 * 60
+
+function buildFrontendRedirect(frontendUrl, params) {
+  const url = new URL('/linkedin', frontendUrl)
+  for (const [key, value] of Object.entries(params)) {
+    if (value) url.searchParams.set(key, value)
+  }
+  return url.toString()
+}
+
+function wantsJsonResponse(req) {
+  if (req.query.format === 'json') return true
+  const accept = req.headers.accept || ''
+  return accept.includes('application/json') && !accept.includes('text/html')
+}
+
+export function createLinkedInAuthController(db, options = {}) {
+  const getConfig = () => options.config || env
+  const fetchImpl = options.fetchImpl || fetch
+
+  return {
+    login(req, res) {
+      const config = getConfig()
+      try {
+        const { state, authUrl } = createOAuthAuthorization(db, config)
+        const signedState = signValue(state, config.sessionSecret)
+        res.setHeader(
+          'Set-Cookie',
+          serializeCookie(OAUTH_STATE_COOKIE, signedState, {
+            httpOnly: true,
+            sameSite: 'Lax',
+            maxAge: OAUTH_STATE_MAX_AGE,
+            secure: config.nodeEnv === 'production',
+          }),
+        )
+
+        if (wantsJsonResponse(req)) {
+          return res.status(200).json({ authUrl, state })
+        }
+        return res.redirect(302, authUrl)
+      } catch (err) {
+        if (wantsJsonResponse(req)) {
+          throw err
+        }
+        return res.redirect(
+          302,
+          buildFrontendRedirect(config.frontendUrl, {
+            oauth: 'error',
+            message: err.message,
+          }),
+        )
+      }
+    },
+
+    async callback(req, res) {
+      const config = getConfig()
+      const clearStateCookie = serializeCookie(OAUTH_STATE_COOKIE, '', {
+        httpOnly: true,
+        sameSite: 'Lax',
+        maxAge: 0,
+        secure: config.nodeEnv === 'production',
+      })
+
+      const { code, state, error, error_description: errorDescription } =
+        req.query
+
+      if (error) {
+        res.setHeader('Set-Cookie', clearStateCookie)
+        if (wantsJsonResponse(req)) {
+          return res.status(400).json({
+            error: {
+              message: errorDescription || error,
+              status: 400,
+            },
+          })
+        }
+        return res.redirect(
+          302,
+          buildFrontendRedirect(config.frontendUrl, {
+            oauth: error === 'user_cancelled_authorize' ? 'cancelled' : 'error',
+            message: errorDescription || 'LinkedIn authorization was cancelled.',
+          }),
+        )
+      }
+
+      try {
+        const cookies = parseCookies(req.headers.cookie)
+        const cookieState = verifySignedValue(
+          cookies[OAUTH_STATE_COOKIE],
+          config.sessionSecret,
+        )
+
+        validateAndConsumeOAuthState(db, state, cookieState)
+
+        if (!code || typeof code !== 'string') {
+          throw new Error('Missing authorization code from LinkedIn.')
+        }
+
+        const tokenData = await exchangeCodeForAccessToken(
+          code,
+          config,
+          fetchImpl,
+        )
+        const userInfo = await fetchLinkedInUserInfo(
+          tokenData.access_token,
+          fetchImpl,
+        )
+        const { sessionId, user, scopes } = saveConnectionAndCreateSession(db, {
+          userInfo,
+          tokenData,
+        })
+
+        recordActivity(db, {
+          category: 'LinkedIn OAuth',
+          action: 'connected',
+          message: `LinkedIn OpenID Connect authenticated for ${user.name}.`,
+          status: 'success',
+          metadata: { scopes },
+        })
+
+        const signedSession = signValue(sessionId, config.sessionSecret)
+        const sessionCookie = serializeCookie(SESSION_COOKIE, signedSession, {
+          httpOnly: true,
+          sameSite: 'Lax',
+          maxAge: SESSION_MAX_AGE,
+          secure: config.nodeEnv === 'production',
+        })
+
+        res.setHeader('Set-Cookie', [clearStateCookie, sessionCookie])
+
+        if (wantsJsonResponse(req)) {
+          return res.status(200).json({
+            connected: true,
+            scopes,
+            user,
+          })
+        }
+
+        return res.redirect(
+          302,
+          buildFrontendRedirect(config.frontendUrl, { oauth: 'connected' }),
+        )
+      } catch (err) {
+        res.setHeader('Set-Cookie', clearStateCookie)
+        if (wantsJsonResponse(req)) {
+          return res.status(err.statusCode || 400).json({
+            error: {
+              message: err.message,
+              status: err.statusCode || 400,
+            },
+          })
+        }
+        return res.redirect(
+          302,
+          buildFrontendRedirect(config.frontendUrl, {
+            oauth: 'error',
+            message: err.message,
+          }),
+        )
+      }
+    },
+
+    status(req, res) {
+      const config = getConfig()
+      const cookies = parseCookies(req.headers.cookie)
+      const sessionId = verifySignedValue(
+        cookies[SESSION_COOKIE],
+        config.sessionSecret,
+      )
+      const result = getLinkedInConnectionStatus(db, sessionId, config)
+      res.status(200).json(result)
+    },
+
+    disconnect(req, res) {
+      const config = getConfig()
+      const cookies = parseCookies(req.headers.cookie)
+      const sessionId = verifySignedValue(
+        cookies[SESSION_COOKIE],
+        config.sessionSecret,
+      )
+      const result = disconnectLinkedInSession(db, sessionId)
+      recordActivity(db, {
+        category: 'LinkedIn OAuth',
+        action: 'disconnected',
+        message: 'Disconnected LinkedIn OAuth session.',
+        status: 'info',
+      })
+
+      res.setHeader(
+        'Set-Cookie',
+        serializeCookie(SESSION_COOKIE, '', {
+          httpOnly: true,
+          sameSite: 'Lax',
+          maxAge: 0,
+          secure: config.nodeEnv === 'production',
+        }),
+      )
+      res.status(200).json(result)
+    },
+  }
+}
