@@ -2,11 +2,10 @@ import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import multer from 'multer'
+import { env } from '../config/env.js'
 import { AppError } from './errorHandler.js'
 
-export const DEFAULT_RESUME_UPLOAD_DIR = path.resolve(
-  'server/uploads/resumes',
-)
+export const DEFAULT_RESUME_UPLOAD_DIR = env.resumeUploadDir
 export const MAX_RESUME_SIZE_BYTES = 5 * 1024 * 1024
 
 const ALLOWED_EXTENSIONS = new Set(['.pdf', '.docx'])

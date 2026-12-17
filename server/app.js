@@ -1,3 +1,5 @@
+import fs from 'node:fs'
+import path from 'node:path'
 import cors from 'cors'
 import express from 'express'
 import { env } from './config/env.js'
@@ -8,10 +10,18 @@ const LOCAL_DEV_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/
 
 export function createApp(db, options = {}) {
   const app = express()
-  const allowedOrigins = env.corsOrigin
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean)
+  app.set('trust proxy', 1)
+
+  const allowedOrigins = Array.from(
+    new Set(
+      [
+        ...env.corsOrigin.split(','),
+        env.frontendUrl,
+      ]
+        .map((origin) => origin.trim())
+        .filter(Boolean),
+    ),
+  )
 
   app.use(
     cors({
@@ -39,6 +49,21 @@ export function createApp(db, options = {}) {
   })
 
   app.use('/api', createApiRouter(db, options))
+
+  const distDir = path.resolve('dist')
+  const distIndex = path.join(distDir, 'index.html')
+  const shouldServeFrontend =
+    options.serveFrontend ??
+    (env.nodeEnv === 'production' &&
+      env.serveFrontend &&
+      fs.existsSync(distIndex))
+
+  if (shouldServeFrontend && fs.existsSync(distIndex)) {
+    app.use(express.static(distDir))
+    app.get(/^(?!\/api(?:\/|$)).*/, (_req, res) => {
+      res.sendFile(distIndex)
+    })
+  }
 
   app.use(notFoundHandler)
   app.use(errorHandler)

@@ -35,6 +35,31 @@ function wantsJsonResponse(req) {
   return accept.includes('application/json') && !accept.includes('text/html')
 }
 
+function getCookieSecurityOptions(req, config) {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+  const isProdOrHttps =
+    config.nodeEnv === 'production' ||
+    Boolean(req.secure) ||
+    forwardedProto.split(',')[0].trim() === 'https'
+
+  let crossSite = false
+  try {
+    const reqHost = req.get?.('host') || req.headers.host || ''
+    const feHost = new URL(config.frontendUrl).host
+    if (reqHost && feHost && reqHost !== feHost) {
+      crossSite = true
+    }
+  } catch {
+    crossSite = false
+  }
+
+  return {
+    httpOnly: true,
+    sameSite: isProdOrHttps && crossSite ? 'None' : 'Lax',
+    secure: isProdOrHttps,
+  }
+}
+
 export function createLinkedInAuthController(db, options = {}) {
   const getConfig = () => options.config || env
   const fetchImpl = options.fetchImpl || fetch
@@ -48,10 +73,8 @@ export function createLinkedInAuthController(db, options = {}) {
         res.setHeader(
           'Set-Cookie',
           serializeCookie(OAUTH_STATE_COOKIE, signedState, {
-            httpOnly: true,
-            sameSite: 'Lax',
+            ...getCookieSecurityOptions(req, config),
             maxAge: OAUTH_STATE_MAX_AGE,
-            secure: config.nodeEnv === 'production',
           }),
         )
 
@@ -75,11 +98,10 @@ export function createLinkedInAuthController(db, options = {}) {
 
     async callback(req, res) {
       const config = getConfig()
+      const cookieSecurity = getCookieSecurityOptions(req, config)
       const clearStateCookie = serializeCookie(OAUTH_STATE_COOKIE, '', {
-        httpOnly: true,
-        sameSite: 'Lax',
+        ...cookieSecurity,
         maxAge: 0,
-        secure: config.nodeEnv === 'production',
       })
 
       const { code, state, error, error_description: errorDescription } =
@@ -141,10 +163,8 @@ export function createLinkedInAuthController(db, options = {}) {
 
         const signedSession = signValue(sessionId, config.sessionSecret)
         const sessionCookie = serializeCookie(SESSION_COOKIE, signedSession, {
-          httpOnly: true,
-          sameSite: 'Lax',
+          ...cookieSecurity,
           maxAge: SESSION_MAX_AGE,
-          secure: config.nodeEnv === 'production',
         })
 
         res.setHeader('Set-Cookie', [clearStateCookie, sessionCookie])
@@ -210,10 +230,8 @@ export function createLinkedInAuthController(db, options = {}) {
       res.setHeader(
         'Set-Cookie',
         serializeCookie(SESSION_COOKIE, '', {
-          httpOnly: true,
-          sameSite: 'Lax',
+          ...getCookieSecurityOptions(req, config),
           maxAge: 0,
-          secure: config.nodeEnv === 'production',
         }),
       )
       res.status(200).json(result)

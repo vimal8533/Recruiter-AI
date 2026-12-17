@@ -3,8 +3,12 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
   "scripts": {
     "dev": "vite",
+    "start": "node server/index.js",
     "server": "node server/index.js",
     "predev:all": "node server/scripts/cleanupViteLock.js",
     "dev:all": "concurrently --kill-others-on-fail -n API,WEB -c cyan,green \"npm run server\" \"npm run dev\"",
