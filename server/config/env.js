@@ -22,6 +22,13 @@ export const env = {
     process.env.LINKEDIN_REDIRECT_URI ||
     'http://localhost:5000/api/auth/linkedin/callback'
   ).trim(),
+  googleClientId: (process.env.GOOGLE_CLIENT_ID || '').trim(),
+  googleClientSecret: (process.env.GOOGLE_CLIENT_SECRET || '').trim(),
+  googleRedirectUri: (
+    process.env.GOOGLE_REDIRECT_URI ||
+    'http://localhost:5000/api/auth/google/callback'
+  ).trim(),
+  tokenEncryptionKey: (process.env.TOKEN_ENCRYPTION_KEY || '').trim(),
   sessionSecret: (process.env.SESSION_SECRET || '').trim() || fallbackSessionSecret,
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   geminiModel: (process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite').trim(),

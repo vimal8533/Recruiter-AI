@@ -122,10 +122,14 @@ All secrets are stored exclusively in `.env` on the backend and are never return
 | `AI_FALLBACK_API_URL` | OpenAI-compatible chat completions URL | *(empty)* |
 | `AI_FALLBACK_API_KEY` | Secondary provider API key (backend only) | *(empty)* |
 | `AI_FALLBACK_MODEL` | Secondary provider model ID | *(empty)* |
-| `GMAIL_USER` | Account owner Gmail address | `your_gmail_address@gmail.com` |
-| `GMAIL_APP_PASSWORD` | Google Account App Password (backend only) | *(empty)* |
-| `GMAIL_SMTP_HOST` / `PORT` / `SECURE` | Gmail SMTP settings | `smtp.gmail.com` / `465` / `true` |
-| `GMAIL_IMAP_HOST` / `PORT` / `SECURE` | Read-only Gmail IMAP settings | `imap.gmail.com` / `993` / `true` |
+| `GMAIL_USER` | Account owner Gmail address (restricts OAuth connection) | `your_gmail_address@gmail.com` |
+| `GOOGLE_CLIENT_ID` | Google Cloud OAuth 2.0 Client ID | `your_google_oauth_client_id` |
+| `GOOGLE_CLIENT_SECRET` | Google Cloud OAuth 2.0 Client Secret (backend only) | `your_google_oauth_client_secret` |
+| `GOOGLE_REDIRECT_URI` | Google OAuth callback URL | `http://localhost:5000/api/auth/google/callback` |
+| `TOKEN_ENCRYPTION_KEY` | Optional AES-256 encryption secret for OAuth tokens | *(falls back to secret)* |
+| `GMAIL_APP_PASSWORD` | Optional local-only App Password for dev SMTP/IMAP | *(empty)* |
+| `GMAIL_SMTP_HOST` / `PORT` / `SECURE` | Local dev Gmail SMTP fallback settings | `smtp.gmail.com` / `465` / `true` |
+| `GMAIL_IMAP_HOST` / `PORT` / `SECURE` | Local dev Gmail IMAP fallback settings | `imap.gmail.com` / `993` / `true` |
 | `EMAIL_DEFAULT_CC` / `EMAIL_DEFAULT_BCC` | Optional default CC/BCC addresses | *(empty)* |
 | `FOLLOW_UP_DAYS` | Days without reply before follow-up eligibility | `7` |
 
@@ -140,11 +144,14 @@ All endpoints are mounted under `/api`.
   - `GET /api/dashboard/stats` — Live metrics, delivery/reply counts, follow-ups due, response rate.
   - `GET /api/dashboard/report` — Downloadable standalone HTML analytics report.
   - `GET /api/activity-logs` — Recent platform audit events.
-- **LinkedIn OAuth 2.0**
+- **LinkedIn & Google Gmail OAuth 2.0**
   - `GET /api/auth/linkedin/login` — Redirects to LinkedIn OpenID Connect authorization.
   - `GET /api/auth/linkedin/callback` — Validates `state`, exchanges code on backend, sets session cookie.
   - `GET /api/auth/linkedin/status` — Safe connection status & member profile (no access token returned).
   - `POST /api/auth/linkedin/disconnect` — Clears session and invalidates stored token.
+  - `GET /api/auth/google/connect`, `GET /api/auth/google/login` — Initiates Gmail OAuth 2.0 (`gmail.send`, `gmail.readonly`) with CSRF state protection.
+  - `GET /api/auth/google/callback` — Validates `state`, verifies owner email matches `GMAIL_USER`, stores encrypted OAuth tokens in SQLite.
+  - `GET /api/auth/google/status`, `POST /api/auth/google/disconnect` — Safe Gmail OAuth connection status and token revocation.
 - **Job Posts & Search**
   - `GET /api/posts`, `GET /api/posts/:id`, `POST /api/posts`, `DELETE /api/posts/:id` — Filtered job CRUD (`q`, `keyword`, `last24Hours`, `usOnly`, `c2cOnly`, `includeSample`).
   - `GET /api/posts/discovery/sources` — Lists permitted public API sources.
@@ -219,7 +226,22 @@ A ready-to-use Blueprint is provided in [render.yaml](./render.yaml) (configured
    - `GET https://<your-service>.onrender.com/api/health` returns `{"status":"ok","database":"connected",...}`.
    - Open **Settings → Gmail SMTP & IMAP Integration** and click **Test Connection** before enabling explicit manual-approval email sending.
 
-### Option B: Container Deployment (Docker / Fly.io / Railway / VPS)
+### Option B: Railway / Container Deployment (Docker / Fly.io / VPS)
+
+On **Railway** (where outbound SMTP ports `465`/`587` are restricted), Gmail delivery and reply sync operate exclusively via **Gmail REST API OAuth 2.0 over HTTPS**:
+
+1. Attach a Railway **Persistent Volume** mounted at `/var/data` so SQLite (`google_gmail_connections`, candidates, posts, outreach logs) and uploaded resumes survive redeployments.
+2. Configure Railway environment variables:
+   - `NODE_ENV=production`, `SERVE_FRONTEND=true`, `VITE_API_BASE_URL=/api`
+   - `DB_PATH=/var/data/recruiter-ai.db`
+   - `RESUME_UPLOAD_DIR=/var/data/uploads/resumes`
+   - `CORS_ORIGIN=https://<your-railway-domain>`, `FRONTEND_URL=https://<your-railway-domain>`
+   - `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GMAIL_USER`
+   - `GOOGLE_REDIRECT_URI=https://<your-railway-domain>/api/auth/google/callback`
+   - `LINKEDIN_CLIENT_ID`, `LINKEDIN_CLIENT_SECRET`, `LINKEDIN_REDIRECT_URI=https://<your-railway-domain>/api/auth/linkedin/callback`
+   - `GEMINI_API_KEY`, `SESSION_SECRET`
+3. Add `https://<your-railway-domain>/api/auth/google/callback` in Google Cloud Console → **Credentials → Authorized redirect URIs**.
+4. Open **Settings → Gmail API OAuth 2.0 & Delivery Integration** and click **Connect Gmail**.
 
 ```bash
 docker build -t recruiter-ai .

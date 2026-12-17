@@ -1339,7 +1339,7 @@ export async function generateFollowUpDraft(
 }
 
 export async function syncGmailReplies(db, options = {}) {
-  const inboxMessages = await fetchGmailInboxReplies(options.gmail)
+  const inboxMessages = await fetchGmailInboxReplies(db, options.gmail)
 
   const sentRows = db
     .prepare(`

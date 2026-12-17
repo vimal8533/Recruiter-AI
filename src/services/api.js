@@ -288,6 +288,22 @@ export const linkedinAuthService = {
   },
 }
 
+export const googleAuthService = {
+  getConnectUrl() {
+    return `${API_BASE_URL}/auth/google/connect`
+  },
+
+  async getStatus() {
+    const { data } = await api.get('/auth/google/status')
+    return data
+  },
+
+  async disconnect() {
+    const { data } = await api.post('/auth/google/disconnect', {})
+    return data
+  },
+}
+
 export const activityLogService = {
   async list(params = {}) {
     const { data } = await api.get('/activity-logs', { params })

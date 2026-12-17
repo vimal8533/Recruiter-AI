@@ -2,6 +2,7 @@ import { Router } from 'express'
 import { createActivityLogRoutes } from './activityLogRoutes.js'
 import { createCandidateRoutes } from './candidateRoutes.js'
 import { createDashboardRoutes } from './dashboardRoutes.js'
+import { createGoogleAuthRoutes } from './googleAuthRoutes.js'
 import { createHealthRoutes } from './healthRoutes.js'
 import { createLinkedInAuthRoutes } from './linkedinAuthRoutes.js'
 import { createOutreachRoutes } from './outreachRoutes.js'
@@ -14,6 +15,7 @@ export function createApiRouter(db, options = {}) {
 
   router.use('/health', createHealthRoutes(db))
   router.use('/auth/linkedin', createLinkedInAuthRoutes(db, options.linkedInAuth))
+  router.use('/auth/google', createGoogleAuthRoutes(db, options.googleAuth || options.gmail))
   router.use('/dashboard', createDashboardRoutes(db))
   router.use(
     '/posts',

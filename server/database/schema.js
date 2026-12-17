@@ -178,6 +178,18 @@ export function applySchema(db) {
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS google_gmail_connections (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      gmail_email TEXT NOT NULL,
+      scopes TEXT NOT NULL DEFAULT '',
+      access_token_enc TEXT NOT NULL DEFAULT '',
+      refresh_token_enc TEXT NOT NULL DEFAULT '',
+      token_expires_at TEXT,
+      is_active INTEGER NOT NULL DEFAULT 1,
+      connected_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS oauth_states (
       state TEXT PRIMARY KEY,
       expires_at TEXT NOT NULL,

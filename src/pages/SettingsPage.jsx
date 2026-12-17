@@ -1,38 +1,63 @@
 import {
   Check,
   CheckCircle2,
+  Link2,
   Loader2,
   Mail,
   Send,
   Settings,
   ShieldCheck,
+  Unlink,
 } from 'lucide-react'
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import ErrorAlert from '../components/ui/ErrorAlert'
 import PageHeader from '../components/ui/PageHeader'
 import StatusBadge from '../components/ui/StatusBadge'
-import { outreachService } from '../services/api'
+import { googleAuthService, outreachService } from '../services/api'
 
 export default function SettingsPage() {
   const [companyName, setCompanyName] = useState('My C2C Consulting LLC')
   const [senderName, setSenderName] = useState('Bench Sales / Consultant')
   const [savedNotice, setSavedNotice] = useState(false)
 
+  const [searchParams, setSearchParams] = useSearchParams()
   const [gmailStatus, setGmailStatus] = useState(null)
   const [defaultCc, setDefaultCc] = useState('')
   const [defaultBcc, setDefaultBcc] = useState('')
   const [loadingGmail, setLoadingGmail] = useState(true)
+  const [disconnectingGmail, setDisconnectingGmail] = useState(false)
   const [testingConn, setTestingConn] = useState(false)
   const [sendingTestEmail, setSendingTestEmail] = useState(false)
   const [savingGmailPrefs, setSavingGmailPrefs] = useState(false)
-  const [gmailError, setGmailError] = useState('')
-  const [gmailNotice, setGmailNotice] = useState('')
+  const [gmailError, setGmailError] = useState(() =>
+    searchParams.get('google_oauth') === 'error'
+      ? searchParams.get('message') || 'Google Gmail OAuth authorization failed.'
+      : '',
+  )
+  const [gmailNotice, setGmailNotice] = useState(() =>
+    searchParams.get('google_oauth') === 'connected'
+      ? 'Gmail API OAuth 2.0 connected securely over HTTPS. Manual approval remains required before sending emails.'
+      : '',
+  )
 
   const apiBaseUrl =
-    import.meta.env.VITE_API_BASE_URL || 'http://localhost:5000/api'
+    import.meta.env.VITE_API_BASE_URL ||
+    (import.meta.env.PROD ? '/api' : 'http://localhost:5000/api')
+
+  const loadGmailStatus = useCallback(async () => {
+    const res = await outreachService.getGmailStatus()
+    const g = res.gmail || {}
+    setGmailStatus(g)
+    setDefaultCc(g.defaultCc || '')
+    setDefaultBcc(g.defaultBcc || '')
+    return g
+  }, [])
 
   useEffect(() => {
     let active = true
+    const hasOAuthParam = searchParams.has('google_oauth')
+
     outreachService
       .getGmailStatus()
       .then((res) => {
@@ -41,10 +66,13 @@ export default function SettingsPage() {
         setGmailStatus(g)
         setDefaultCc(g.defaultCc || '')
         setDefaultBcc(g.defaultBcc || '')
+        if (hasOAuthParam) {
+          setSearchParams({}, { replace: true })
+        }
       })
       .catch((err) => {
         if (!active) return
-        setGmailError(err.message || 'Unable to load Gmail SMTP configuration.')
+        setGmailError(err.message || 'Unable to load Gmail configuration.')
       })
       .finally(() => {
         if (active) setLoadingGmail(false)
@@ -52,7 +80,7 @@ export default function SettingsPage() {
     return () => {
       active = false
     }
-  }, [])
+  }, [searchParams, setSearchParams])
 
   const handleSave = (event) => {
     event.preventDefault()
@@ -88,12 +116,35 @@ export default function SettingsPage() {
       const res = await outreachService.testGmailConnection()
       setGmailStatus(res.gmail)
       setGmailNotice(
-        `Gmail SMTP connection verified for ${res.gmail.ownerEmail}. Explicit manual-approval sending is now ready.`,
+        res.gmail?.oauth?.connected
+          ? `Gmail API OAuth HTTPS connection verified for ${res.gmail.ownerEmail}. Explicit manual-approval sending is ready.`
+          : `Gmail SMTP connection verified for ${res.gmail.ownerEmail}. Explicit manual-approval sending is now ready.`,
       )
     } catch (err) {
-      setGmailError(err.message || 'Gmail SMTP connection test failed.')
+      setGmailError(err.message || 'Gmail connection test failed.')
     } finally {
       setTestingConn(false)
+    }
+  }
+
+  const handleConnectGmail = () => {
+    setGmailError('')
+    setGmailNotice('')
+    window.location.assign(googleAuthService.getConnectUrl())
+  }
+
+  const handleDisconnectGmail = async () => {
+    setGmailError('')
+    setGmailNotice('')
+    setDisconnectingGmail(true)
+    try {
+      await googleAuthService.disconnect()
+      await loadGmailStatus()
+      setGmailNotice('Disconnected Gmail API OAuth session and cleared stored tokens.')
+    } catch (err) {
+      setGmailError(err.message || 'Failed to disconnect Gmail OAuth.')
+    } finally {
+      setDisconnectingGmail(false)
     }
   }
 
@@ -215,7 +266,7 @@ export default function SettingsPage() {
             </div>
             <div className="flex items-center justify-between rounded-lg border border-slate-100 bg-slate-50 p-3">
               <dt className="font-medium text-slate-700">
-                Gmail SMTP Delivery
+                Gmail Outreach Delivery
               </dt>
               <dd>
                 <StatusBadge
@@ -223,9 +274,11 @@ export default function SettingsPage() {
                 >
                   {loadingGmail
                     ? 'Checking...'
-                    : gmailStatus?.verified
-                      ? 'Verified (Manual Approval)'
-                      : 'Disabled (Unverified)'}
+                    : gmailStatus?.oauth?.connected
+                      ? 'Gmail API OAuth Connected'
+                      : gmailStatus?.verified
+                        ? 'Verified (Manual Approval)'
+                        : 'Disabled (Not Connected)'}
                 </StatusBadge>
               </dd>
             </div>
@@ -239,20 +292,22 @@ export default function SettingsPage() {
             <Mail className="h-5 w-5 text-sky-600" aria-hidden="true" />
             <div>
               <h2 className="text-base font-semibold text-slate-900">
-                Gmail SMTP &amp; IMAP Integration
+                Gmail API OAuth 2.0 &amp; Delivery Integration
               </h2>
               <p className="text-xs text-slate-500">
-                Credentials (GMAIL_USER, GMAIL_APP_PASSWORD) are read exclusively
-                from the backend .env file and never exposed to the browser.
+                Uses Gmail REST API over HTTPS with encrypted OAuth tokens and
+                explicit manual approval before sending.
               </p>
             </div>
           </div>
           <StatusBadge variant={gmailStatus?.verified ? 'success' : 'warning'}>
-            {gmailStatus?.verified
-              ? 'SMTP Verified'
-              : gmailStatus?.configured
-                ? 'Configured (Needs Verification)'
-                : 'Not Configured'}
+            {gmailStatus?.oauth?.connected
+              ? 'Gmail API Connected'
+              : gmailStatus?.verified
+                ? 'Local SMTP Verified'
+                : gmailStatus?.configured
+                  ? 'Configured (Needs Authorization)'
+                  : 'Not Configured'}
           </StatusBadge>
         </div>
 
@@ -269,25 +324,31 @@ export default function SettingsPage() {
           <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
             <dt className="text-xs font-medium text-slate-500">Owner Account</dt>
             <dd className="mt-1 truncate font-mono text-xs text-slate-800">
-              {gmailStatus?.ownerEmail || 'Set GMAIL_USER in .env'}
-            </dd>
-          </div>
-          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
-            <dt className="text-xs font-medium text-slate-500">SMTP Endpoint</dt>
-            <dd className="mt-1 font-mono text-xs text-slate-800">
-              {gmailStatus
-                ? `${gmailStatus.smtpHost}:${gmailStatus.smtpPort}`
-                : 'smtp.gmail.com:465'}
+              {gmailStatus?.ownerEmail ||
+                gmailStatus?.oauth?.configuredOwnerEmail ||
+                'Set GMAIL_USER in backend env'}
             </dd>
           </div>
           <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
             <dt className="text-xs font-medium text-slate-500">
-              Read-Only IMAP
+              Delivery Transport
             </dt>
             <dd className="mt-1 font-mono text-xs text-slate-800">
-              {gmailStatus
-                ? `${gmailStatus.imapHost}:${gmailStatus.imapPort}`
-                : 'imap.gmail.com:993'}
+              {gmailStatus?.authMode === 'gmail_api_oauth'
+                ? 'Gmail REST API (HTTPS)'
+                : gmailStatus
+                  ? `${gmailStatus.smtpHost}:${gmailStatus.smtpPort}`
+                  : 'Gmail REST API (HTTPS)'}
+            </dd>
+          </div>
+          <div className="rounded-lg border border-slate-100 bg-slate-50 p-3">
+            <dt className="text-xs font-medium text-slate-500">
+              Authorized Scopes
+            </dt>
+            <dd className="mt-1 truncate font-mono text-xs text-slate-800">
+              {gmailStatus?.oauth?.connected
+                ? 'gmail.send, gmail.readonly'
+                : 'Not authorized yet'}
             </dd>
           </div>
         </dl>
@@ -295,9 +356,40 @@ export default function SettingsPage() {
         <div className="mt-4 flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            onClick={handleTestConnection}
-            disabled={testingConn || !gmailStatus?.configured}
+            onClick={handleConnectGmail}
+            disabled={!gmailStatus?.oauth?.configured}
             className="inline-flex items-center gap-2 rounded-lg bg-navy-900 px-4 py-2 text-sm font-medium text-white hover:bg-navy-800 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Link2 className="h-4 w-4" aria-hidden="true" />
+            <span>
+              {gmailStatus?.oauth?.connected ? 'Reconnect Gmail' : 'Connect Gmail'}
+            </span>
+          </button>
+
+          {gmailStatus?.oauth?.connected && (
+            <button
+              type="button"
+              onClick={handleDisconnectGmail}
+              disabled={disconnectingGmail}
+              className="inline-flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-medium text-rose-700 hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {disconnectingGmail ? (
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              ) : (
+                <Unlink className="h-4 w-4" aria-hidden="true" />
+              )}
+              <span>Disconnect Gmail</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleTestConnection}
+            disabled={
+              testingConn ||
+              (!gmailStatus?.oauth?.connected && !gmailStatus?.configured)
+            }
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {testingConn ? (
               <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
@@ -318,7 +410,7 @@ export default function SettingsPage() {
             ) : (
               <Send className="h-4 w-4" aria-hidden="true" />
             )}
-            <span>Send Test Email (Owner Only)</span>
+            <span>Send Test Email</span>
           </button>
         </div>
 

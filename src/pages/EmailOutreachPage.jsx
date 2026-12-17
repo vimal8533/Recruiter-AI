@@ -545,7 +545,7 @@ export default function EmailOutreachPage() {
     <div className="space-y-6">
       <PageHeader
         title="Email Outreach"
-        description="Generate personalized C2C outreach drafts with Gemini AI, verify details, and send via Gmail SMTP after explicit approval."
+        description="Generate personalized C2C outreach drafts with Gemini AI, verify details, and send via Gmail after explicit approval."
         badge={
           <div className="flex flex-wrap gap-2">
             <StatusBadge variant={sentCount > 0 ? 'success' : 'neutral'}>
@@ -563,7 +563,7 @@ export default function EmailOutreachPage() {
           <button
             type="button"
             onClick={handleSyncReplies}
-            disabled={syncingReplies || !gmailStatus.configured}
+            disabled={syncingReplies || (!gmailStatus.configured && !gmailStatus.verified)}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
             {syncingReplies ? (
@@ -579,8 +579,8 @@ export default function EmailOutreachPage() {
       <DemoBanner
         message={
           gmailStatus.sendingEnabled
-            ? 'Gmail SMTP is verified. Every email still requires explicit user approval before sending. Test Data, sample leads, and reserved domains remain blocked.'
-            : 'Live email sending is disabled until Gmail SMTP credentials are configured and tested in Settings. Test Data, sample leads, and reserved domains are blocked.'
+            ? 'Gmail is connected and verified. Every email still requires explicit user approval before sending. Test Data, sample leads, and reserved domains remain blocked.'
+            : 'Live email sending is disabled until Gmail is connected in Settings. Test Data, sample leads, and reserved domains are blocked.'
         }
       />
 
@@ -624,7 +624,7 @@ export default function EmailOutreachPage() {
               >
                 {gmailStatus.sendingEnabled
                   ? 'Gmail Verified (Approval Required)'
-                  : 'SMTP Unverified'}
+                  : 'Gmail Not Connected'}
               </StatusBadge>
             </div>
 
@@ -1017,10 +1017,10 @@ export default function EmailOutreachPage() {
                 <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
                   <p className="text-xs text-slate-500">
                     {gmailStatus.sendingEnabled ? (
-                      'Explicit user confirmation is required before Gmail SMTP dispatch.'
+                      'Explicit user confirmation is required before Gmail dispatch.'
                     ) : (
                       <>
-                        Verify Gmail SMTP in{' '}
+                        Connect Gmail in{' '}
                         <Link
                           to="/settings"
                           className="font-semibold text-sky-600 underline"
@@ -1059,7 +1059,11 @@ export default function EmailOutreachPage() {
                       <h3 className="font-semibold text-slate-900">
                         Confirm Manual Approval Before Sending
                       </h3>
-                      <StatusBadge variant="info">Gmail SMTP</StatusBadge>
+                      <StatusBadge variant="info">
+                        {gmailStatus.authMode === 'gmail_api_oauth'
+                          ? 'Gmail API (HTTPS)'
+                          : 'Gmail SMTP'}
+                      </StatusBadge>
                     </div>
                     <dl className="space-y-1.5 text-xs text-slate-700">
                       <div>
